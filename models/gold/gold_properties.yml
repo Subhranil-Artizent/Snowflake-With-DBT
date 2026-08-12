@@ -1,0 +1,419 @@
+version: 2
+
+models:
+  - name: obt
+    description: Simple booking-grain Gold Iceberg table joining the three Bronze Airbnb entities through inline metadata.
+    config:
+      meta:
+        contract_status: documented_only
+        grain: one row per booking_id when all three Bronze entities match
+        history_strategy: current-state Type 1 joins; no historical dimension columns
+    columns:
+      - name: booking_id
+        description: Unique booking identifier and grain of the table.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: listing_id
+        data_type: number
+        data_tests: [not_null]
+      - name: booking_date
+        data_type: timestamp_ntz(6)
+      - name: nights_booked
+        data_type: number
+      - name: booking_amount
+        data_type: number
+      - name: cleaning_fee
+        data_type: number
+      - name: service_fee
+        data_type: number
+      - name: booking_status
+        data_type: varchar
+      - name: created_at
+        data_type: timestamp_ntz(6)
+      - name: host_id
+        data_type: number
+        data_tests: [not_null]
+      - name: property_type
+        data_type: varchar
+      - name: room_type
+        data_type: varchar
+      - name: accommodates
+        data_type: number
+      - name: bedrooms
+        data_type: number
+      - name: bathrooms
+        data_type: number
+      - name: city
+        data_type: varchar
+      - name: country
+        data_type: varchar
+      - name: price_per_night
+        data_type: number
+      - name: listing_created_at
+        data_type: timestamp_ntz(6)
+      - name: host_name
+        data_type: varchar
+      - name: host_since
+        data_type: date
+      - name: is_superhost
+        data_type: boolean
+      - name: response_rate
+        data_type: number
+      - name: host_created_at
+        data_type: timestamp_ntz(6)
+
+  - name: dim_hosts
+    description: Gold host dimension containing one current record per host.
+    config:
+      contract:
+        enforced: true
+      meta:
+        contract_status: enforced
+        grain: one current row per host_id
+        history_strategy: Type 1 current-state dimension; no SCD2 because source has no effective_from, updated_at, or delete indicator
+    columns:
+      - name: host_id
+        description: Natural key of the host dimension.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: host_name
+        data_type: varchar
+      - name: host_since
+        data_type: date
+      - name: is_superhost
+        data_type: boolean
+      - name: response_rate
+        data_type: number
+      - name: created_at
+        data_type: timestamp_ntz(6)
+
+  - name: dim_listings
+    description: Gold listing dimension containing one current record per property listing.
+    config:
+      contract:
+        enforced: true
+      meta:
+        contract_status: enforced
+        grain: one current row per listing_id
+        history_strategy: Type 1 current-state dimension; listing attribute history is intentionally not retained
+    columns:
+      - name: listing_id
+        description: Natural key of the listing dimension.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: host_id
+        description: Foreign key to DIM_HOSTS.
+        data_type: number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_hosts')
+                field: host_id
+      - name: property_type
+        data_type: varchar
+      - name: room_type
+        data_type: varchar
+      - name: city
+        data_type: varchar
+      - name: country
+        data_type: varchar
+      - name: accommodates
+        data_type: number
+      - name: bedrooms
+        data_type: number
+      - name: bathrooms
+        data_type: number
+      - name: price_per_night
+        data_type: number
+      - name: price_per_guest
+        data_type: number
+      - name: created_at
+        data_type: timestamp_ntz(6)
+
+  - name: dim_date
+    description: Continuous Gold calendar dimension spanning the Silver booking-date range.
+    config:
+      contract:
+        enforced: true
+      meta:
+        contract_status: enforced
+        grain: one row per calendar date
+        history_strategy: static derived calendar; no SCD behavior
+    columns:
+      - name: date_key
+        description: Calendar date and primary key of the date dimension.
+        data_type: date
+        data_tests: [not_null, unique]
+      - name: month_start_date
+        data_type: date
+        data_tests: [not_null]
+      - name: calendar_year
+        data_type: number
+        data_tests: [not_null]
+      - name: calendar_quarter
+        data_type: number
+      - name: month_number
+        data_type: number
+      - name: month_name
+        data_type: varchar
+      - name: week_of_year
+        data_type: number
+      - name: day_of_month
+        data_type: number
+      - name: day_name
+        data_type: varchar
+      - name: is_weekend
+        data_type: boolean
+
+  - name: fact_bookings
+    description: Central booking transaction fact table built from cleaned Silver bookings and Gold dimensions.
+    config:
+      contract:
+        enforced: true
+      on_schema_change: fail
+      meta:
+        contract_status: enforced
+        grain: one row per booking_id
+        history_strategy: transaction fact; status corrections are merged by booking_id, with no SCD2 rows
+    columns:
+      - name: booking_id
+        description: Unique booking identifier and grain of the fact table.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: listing_id
+        description: Foreign key to DIM_LISTINGS.
+        data_type: number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_listings')
+                field: listing_id
+      - name: host_id
+        description: Foreign key to DIM_HOSTS.
+        data_type: number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_hosts')
+                field: host_id
+      - name: booking_date_key
+        description: Foreign key to DIM_DATE.
+        data_type: date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: booking_date
+        data_type: timestamp_ntz(6)
+      - name: checkout_date
+        data_type: timestamp_ntz(6)
+      - name: nights_booked
+        data_type: number
+      - name: booking_amount
+        data_type: number
+      - name: cleaning_fee
+        data_type: number
+      - name: service_fee
+        data_type: number
+      - name: booking_status
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['confirmed', 'cancelled']
+      - name: total_amount
+        data_type: number
+        data_tests: [not_null]
+      - name: amount_per_night
+        data_type: number
+      - name: is_cancelled
+        data_type: boolean
+      - name: confirmed_revenue
+        data_type: number
+        data_tests: [not_null]
+      - name: cancelled_amount
+        data_type: number
+        data_tests: [not_null]
+      - name: is_long_stay
+        data_type: boolean
+      - name: created_at
+        data_type: timestamp_ntz(6)
+
+  - name: fact_booking_operations
+    description: Operational booking reconciliation fact sourced only from the enforced Silver booking contract, at one row per booking_id.
+    config:
+      contract:
+        enforced: true
+      on_schema_change: fail
+      meta:
+        contract_status: enforced
+        grain: one row per booking_id
+        validity_contract: identical booking validity and amount/status semantics to silver_bookings
+        history_strategy: current-state transaction fact merged by booking_id; source_created_at is the only available change watermark
+        metric_definitions: gross_amount is total_amount including fees; confirmed_revenue and cancelled_amount are mutually exclusive; no unsupported guest, check-in, net payout, or updated-at fields are inferred
+    columns:
+      - name: booking_id
+        description: Unique booking identifier and grain of the model.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: listing_id
+        data_type: number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_listings')
+                field: listing_id
+      - name: host_id
+        data_type: number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_hosts')
+                field: host_id
+      - name: booking_date
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: checkout_date
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: nights_booked
+        data_type: number
+        data_tests: [not_null]
+      - name: booking_status
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['confirmed', 'cancelled']
+      - name: booking_amount
+        description: Base accommodation amount before cleaning and service fees.
+        data_type: number
+        data_tests: [not_null]
+      - name: cleaning_fee
+        data_type: number
+      - name: service_fee
+        data_type: number
+      - name: gross_amount
+        description: Canonical total amount equal to booking_amount plus nullable fees treated as zero.
+        data_type: number
+        data_tests: [not_null]
+      - name: confirmed_revenue
+        data_type: number
+        data_tests: [not_null]
+      - name: cancelled_amount
+        data_type: number
+        data_tests: [not_null]
+      - name: quality_status
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['VALID', 'REJECTED']
+      - name: quality_reason
+        data_type: varchar
+      - name: source_created_at
+        description: Source-system watermark; the source does not provide updated_at.
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: source_system
+        data_type: varchar
+        data_tests: [not_null]
+      - name: dbt_loaded_at
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: dbt_invocation_id
+        data_type: varchar
+        data_tests: [not_null]
+
+  - name: city_performance
+    description: Booking and confirmed-revenue performance by city and country, calculated from FACT_BOOKINGS and DIM_LISTINGS.
+    config:
+      meta:
+        contract_status: documented_only
+        grain: one row per country and city
+        history_strategy: current aggregate rebuilt from current Gold facts and dimensions
+    columns:
+      - name: city_key
+        data_type: varchar
+        data_tests: [not_null, unique]
+      - name: country
+        data_type: varchar
+      - name: city
+        data_type: varchar
+      - name: listing_count
+        data_type: number
+      - name: booking_count
+        data_type: number
+        data_tests: [not_null]
+      - name: confirmed_booking_count
+        data_type: number
+      - name: cancelled_booking_count
+        data_type: number
+      - name: confirmed_revenue
+        data_type: number
+      - name: average_booking_value
+        data_type: number
+
+  - name: host_performance
+    description: Listing, booking, and confirmed-revenue performance by host, calculated from FACT_BOOKINGS and DIM_HOSTS.
+    config:
+      meta:
+        contract_status: documented_only
+        grain: one row per host_id, host_name, and is_superhost state
+        history_strategy: current aggregate rebuilt from current Gold facts and dimensions
+    columns:
+      - name: host_id
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: host_name
+        data_type: varchar
+      - name: is_superhost
+        data_type: boolean
+      - name: response_rate
+        data_type: number
+      - name: listing_count
+        data_type: number
+      - name: booking_count
+        data_type: number
+        data_tests: [not_null]
+      - name: confirmed_booking_count
+        data_type: number
+      - name: cancelled_booking_count
+        data_type: number
+      - name: confirmed_revenue
+        data_type: number
+
+  - name: monthly_performance
+    description: Monthly booking, cancellation, stay, and confirmed-revenue performance calculated from FACT_BOOKINGS and DIM_DATE.
+    config:
+      meta:
+        contract_status: documented_only
+        grain: one row per booking_month
+        history_strategy: current aggregate rebuilt from current Gold facts; prior aggregates may change when facts are corrected
+    columns:
+      - name: booking_month
+        data_type: date
+        data_tests: [not_null, unique]
+      - name: booking_count
+        data_type: number
+        data_tests: [not_null]
+      - name: confirmed_booking_count
+        data_type: number
+      - name: cancelled_booking_count
+        data_type: number
+      - name: confirmed_revenue
+        data_type: number
+      - name: average_nights_booked
+        data_type: number
+      - name: average_booking_value
+        data_type: number

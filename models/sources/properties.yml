@@ -1,0 +1,124 @@
+version: 2
+
+models:
+  - name: bronze_hosts
+    description: Snowflake-managed Iceberg table containing one deterministic current-state row per host_id from the staging feed.
+    config:
+      meta:
+        grain: one row per host_id
+        incremental_policy: created_at watermark with the project-wide lookback; merge by host_id
+        history_strategy: Type 1 current state
+    columns:
+      - name: host_id
+        data_tests: [not_null, unique]
+      - name: created_at
+        data_tests: [not_null]
+
+  - name: bronze_listings
+    description: Snowflake-managed Iceberg table containing one deterministic current-state row per listing_id from the staging feed.
+    config:
+      meta:
+        grain: one row per listing_id
+        incremental_policy: created_at watermark with the project-wide lookback; merge by listing_id
+        history_strategy: Type 1 current state
+    columns:
+      - name: listing_id
+        data_tests: [not_null, unique]
+      - name: host_id
+        data_tests: [not_null]
+      - name: created_at
+        data_tests: [not_null]
+
+  - name: bronze_bookings
+    description: Snowflake-managed Iceberg table containing one deterministic current-state row per booking_id from the staging feed.
+    config:
+      meta:
+        grain: one row per booking_id
+        incremental_policy: created_at watermark with the project-wide lookback; merge by booking_id
+        history_strategy: transaction current state; no event history
+    columns:
+      - name: booking_id
+        data_tests: [not_null, unique]
+      - name: listing_id
+        data_tests: [not_null]
+      - name: created_at
+        data_tests: [not_null]
+
+  - name: silver_bookings
+    description: Snowflake-managed Iceberg table containing cleaned, deterministically deduplicated bookings longer than one night.
+    config:
+      contract:
+        enforced: true
+      on_schema_change: fail
+      meta:
+        contract_status: enforced
+        grain: one row per booking_id
+        history_strategy: current-state transaction row; status corrections merge into the same booking_id
+        validity_contract: canonical_booking_is_valid; one-night stays and invalid monetary/status rows are excluded
+        delete_strategy: blocking reconciliation detects stale rows; use a controlled full refresh because the source has no tombstone
+    columns:
+      - name: booking_id
+        description: Unique booking identifier and grain of the model.
+        data_type: number
+        data_tests: [not_null, unique]
+      - name: listing_id
+        data_type: number
+        data_tests: [not_null]
+      - name: booking_date
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: nights_booked
+        data_type: number
+        data_tests: [not_null]
+      - name: booking_amount
+        data_type: number
+        data_tests: [not_null]
+      - name: cleaning_fee
+        data_type: number
+      - name: service_fee
+        data_type: number
+      - name: booking_status
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['confirmed', 'cancelled']
+      - name: checkout_date
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+      - name: total_amount
+        data_type: number
+        data_tests: [not_null]
+      - name: is_cancelled
+        data_type: boolean
+        data_tests: [not_null]
+      - name: created_at
+        data_type: timestamp_ntz(6)
+        data_tests: [not_null]
+
+  - name: silver_hosts
+    description: Snowflake-managed Iceberg table containing cleaned, deterministically deduplicated host records.
+    config:
+      meta:
+        grain: one row per host_id
+        history_strategy: Type 1 current state; no SCD2 history
+    columns:
+      - name: host_id
+        data_tests: [not_null, unique]
+      - name: created_at
+        data_tests: [not_null]
+
+  - name: silver_listings
+    description: Snowflake-managed Iceberg table containing cleaned, deterministically deduplicated listing records.
+    config:
+      meta:
+        grain: one row per listing_id
+        history_strategy: Type 1 current state; no SCD2 history
+    columns:
+      - name: listing_id
+        data_tests: [not_null, unique]
+      - name: host_id
+        data_tests: [not_null]
+      - name: created_at
+        data_tests: [not_null]

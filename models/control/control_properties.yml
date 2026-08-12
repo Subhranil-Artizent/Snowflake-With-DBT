@@ -1,0 +1,73 @@
+version: 2
+
+models:
+  - name: pipeline_metadata
+    description: >
+      Active Snowflake control table for the metadata-driven Gold performance
+      marts. dbt_project.yml bootstraps missing records, while existing
+      Snowflake records are preserved and used at execution time.
+    columns:
+      - name: pipeline_name
+        description: Name of the metadata configuration group.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['gold_pipeline']
+
+      - name: model_name
+        description: dbt model generated from this metadata record.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: target_database
+        description: Snowflake target database.
+        data_tests:
+          - not_null
+
+      - name: target_schema
+        description: Snowflake target schema of the generated model.
+        data_tests:
+          - not_null
+
+      - name: target_table
+        description: Snowflake target table of the generated model.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: base_model
+        description: dbt model used in the generated FROM clause.
+        data_tests:
+          - not_null
+
+      - name: materialization
+        description: Materialization used by the generated Gold model.
+        data_tests:
+          - not_null
+
+      - name: table_format
+        description: Physical table format used by the generated Gold model.
+        data_tests:
+          - not_null
+
+      - name: select_columns
+        description: VARIANT array containing configured expressions and aliases.
+        data_tests:
+          - not_null
+
+      - name: full_configuration
+        description: Complete metadata configuration stored as a VARIANT object.
+        data_tests:
+          - not_null
+
+      - name: is_active
+        description: Whether this pipeline metadata record is active.
+        data_tests:
+          - not_null
+
+      - name: metadata_loaded_at
+        description: Timestamp when dbt rebuilt the control table.
+        data_tests:
+          - not_null

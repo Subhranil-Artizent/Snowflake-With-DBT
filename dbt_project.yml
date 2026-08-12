@@ -1,0 +1,97 @@
+name: 'airbnb_dbt'
+version: '1.0.0'
+profile: 'airbnb_dbt'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  airbnb_dbt:
+    demo:
+      +materialized: table
+    bronze:
+      +schema: bronze
+    silver:
+      +schema: silver
+    control:
+      +schema: control
+      +materialized: table
+    gold:
+      +schema: gold
+      +materialized: table
+      +table_format: iceberg
+      +external_volume: SNOWFLAKE_MANAGED
+
+vars:
+  # Current staging feeds expose created_at but no ingestion sequence or
+  # updated_at. Keep a small overlap to capture late arrivals and equal
+  # timestamps; reduce to zero only after a stable source tie-breaker exists.
+  incremental_lookback_days: 3
+
+  metadata_control:
+    schema: CONTROL
+    table: PIPELINE_METADATA
+
+  gold_pipeline:
+    city_performance:
+      base_model: fact_bookings
+      base_alias: f
+      select_columns:
+        - {expression: "concat(l.country, '|', l.city)", alias: city_key}
+        - {expression: "l.country", alias: country}
+        - {expression: "l.city", alias: city}
+        - {expression: "count(distinct f.listing_id)", alias: listing_count}
+        - {expression: "count(*)", alias: booking_count}
+        - {expression: "count_if(f.is_cancelled = false)", alias: confirmed_booking_count}
+        - {expression: "count_if(f.is_cancelled = true)", alias: cancelled_booking_count}
+        - {expression: "sum(f.confirmed_revenue)", alias: confirmed_revenue}
+        - {expression: "round(avg(f.total_amount), 2)", alias: average_booking_value}
+      joins:
+        - {type: inner, model: dim_listings, alias: l, condition: "f.listing_id = l.listing_id"}
+      group_by:
+        - "l.country"
+        - "l.city"
+
+    host_performance:
+      base_model: fact_bookings
+      base_alias: f
+      select_columns:
+        - {expression: "f.host_id", alias: host_id}
+        - {expression: "h.host_name", alias: host_name}
+        - {expression: "h.is_superhost", alias: is_superhost}
+        - {expression: "max(h.response_rate)", alias: response_rate}
+        - {expression: "count(distinct f.listing_id)", alias: listing_count}
+        - {expression: "count(*)", alias: booking_count}
+        - {expression: "count_if(f.is_cancelled = false)", alias: confirmed_booking_count}
+        - {expression: "count_if(f.is_cancelled = true)", alias: cancelled_booking_count}
+        - {expression: "sum(f.confirmed_revenue)", alias: confirmed_revenue}
+      joins:
+        - {type: inner, model: dim_hosts, alias: h, condition: "f.host_id = h.host_id"}
+      group_by:
+        - "f.host_id"
+        - "h.host_name"
+        - "h.is_superhost"
+
+    monthly_performance:
+      base_model: fact_bookings
+      base_alias: f
+      select_columns:
+        - {expression: "d.month_start_date", alias: booking_month}
+        - {expression: "count(*)", alias: booking_count}
+        - {expression: "count_if(f.is_cancelled = false)", alias: confirmed_booking_count}
+        - {expression: "count_if(f.is_cancelled = true)", alias: cancelled_booking_count}
+        - {expression: "sum(f.confirmed_revenue)", alias: confirmed_revenue}
+        - {expression: "round(avg(f.nights_booked), 2)", alias: average_nights_booked}
+        - {expression: "round(avg(f.total_amount), 2)", alias: average_booking_value}
+      joins:
+        - {type: inner, model: dim_date, alias: d, condition: "f.booking_date_key = d.date_key"}
+      group_by:
+        - "d.month_start_date"
